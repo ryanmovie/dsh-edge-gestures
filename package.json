@@ -1,0 +1,23 @@
+{
+  "name": "dsh-edge-gestures",
+  "version": "0.1.0",
+  "description": "Edge-triggered sidebar touch gestures for DSH mobile drawer layouts",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}
