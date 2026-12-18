@@ -2,17 +2,22 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 let plugin
+let reactStub
 globalThis.window = {
   __ModuleLoader__: {
     load({ id, factory }) {
       assert.equal(id, 'dsh-edge-gestures')
-      plugin = factory(() => { throw new Error('Unexpected dependency') })
+      plugin = factory(name => {
+        assert.equal(name, 'react')
+        assert.ok(reactStub)
+        return reactStub
+      })
     },
   },
 }
 await import('../client.js')
 
-const { allowedActions, meetsThreshold } = plugin.__test
+const { allowedActions, meetsThreshold, readConfig } = plugin.__test
 
 class EventTargetStub {
   listeners = new Map()
@@ -62,10 +67,26 @@ class ElementStub {
     return this.selectors.has(`[${attribute}]`)
   }
 
+  setAttribute(attribute) {
+    this.selectors.add(`[${attribute}]`)
+  }
+
+  removeAttribute(attribute) {
+    this.selectors.delete(`[${attribute}]`)
+  }
+
+  contains(target) {
+    for (let element = target; element; element = element.parentElement) {
+      if (element === this) return true
+    }
+    return false
+  }
+
   closest(selector) {
     const selectors = selector.split(',').map(part => part.trim())
     for (let element = this; element; element = element.parentElement) {
-      if (selectors.some(part => element.selectors.has(part))) return element
+      if (selectors.some(part => element.selectors.has(part) ||
+        (part === '[data-sidebar-drawer]' && element.hasAttribute('data-sidebar-drawer')))) return element
     }
     return null
   }
@@ -91,14 +112,17 @@ function setup(t, options = {}) {
   const leftDrawer = new ElementStub(['[data-shortcut-modal="sidebar"]', '[aria-modal="true"]'], frame)
   const rightPanel = new ElementStub(['[data-sidebar-right-panel]', '[data-sidebar-right-open]'], col)
   const overlays = []
+  const inputs = []
   const document = new EventTargetStub()
   document.hidden = false
+  document.activeElement = body
   document.querySelector = selector => ({
     '[data-rightbar-col]': state.frameExists ? col : null,
     '[data-shortcut-modal="sidebar"]': state.leftOpen ? leftDrawer : null,
     '[data-sidebar-right-panel]': rightPanel,
   })[selector] ?? null
   document.querySelectorAll = selector => {
+    if (selector === '[data-composer-input], [data-composer-card] textarea') return inputs
     assert.equal(selector, '[aria-modal="true"], [role="menu"]')
     return [...(state.leftOpen ? [leftDrawer] : []), ...overlays]
   }
@@ -109,6 +133,40 @@ function setup(t, options = {}) {
   globalThis.window = window
 
   const calls = []
+  const configListeners = new Set()
+  let snapshot = options.snapshot ?? { status: 'ready', value: {
+    leftGesture: true, rightGesture: true, autoFocusOnSwitch: false,
+  }, writable: true }
+  const form = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      configListeners.add(listener)
+      return () => configListeners.delete(listener)
+    },
+    async set(field, value) {
+      if (options.rejectSave) return false
+      setSnapshot({ ...snapshot, value: { ...snapshot.value, [field]: value } })
+      return true
+    },
+  }
+  function setSnapshot(next) {
+    snapshot = next
+    for (const listener of configListeners) listener()
+  }
+  const configForms = { get(id) {
+    assert.equal(id, 'dsh-edge-gestures')
+    return form
+  } }
+  function makeInput(parent = body, selectors = ['[data-composer-input]']) {
+    const input = new ElementStub(selectors, parent)
+    input.blurCount = 0
+    input.blur = () => {
+      input.blurCount++
+      if (document.activeElement === input) document.activeElement = body
+    }
+    inputs.push(input)
+    return input
+  }
   const sidebarRight = {
     isExpanded: () => state.rightOpen,
     mounted: { getSnapshot: () => state.mounted },
@@ -119,6 +177,8 @@ function setup(t, options = {}) {
   }
   let cleanup
   plugin.apply({
+    configForms: options.noConfig ? undefined : configForms,
+    slots: options.slots,
     layout: {
       toggleSidebar() {
         calls.push('left')
@@ -152,7 +212,8 @@ function setup(t, options = {}) {
     return event.defaultPrevented
   }
 
-  return { state, frame, body, leftDrawer, rightPanel, overlays, document, window, calls, start, move, end, swipe, point, dispose }
+  return { state, frame, body, leftDrawer, rightPanel, overlays, document, window, calls,
+    start, move, end, swipe, point, dispose, configForms, setSnapshot, makeInput, configListeners }
 }
 
 test('pure boundary and threshold calculations', () => {
@@ -518,4 +579,223 @@ test('dispose removes all listeners and discards pending gesture', t => {
   h.end(100)
   assert.equal(h.swipe(15, 80), false)
   assert.deepEqual(h.calls, [])
+})
+
+test('config defaults survive absent, loading, unavailable and partial snapshots', t => {
+  const defaults = { leftGesture: true, rightGesture: true, autoFocusOnSwitch: false }
+  const h = setup(t)
+  assert.deepEqual(readConfig({}), defaults)
+  for (const status of ['loading', 'unavailable']) {
+    h.setSnapshot({ status, value: { leftGesture: false, autoFocusOnSwitch: true } })
+    assert.deepEqual(readConfig(h), defaults)
+  }
+  h.setSnapshot({ status: 'ready' })
+  assert.deepEqual(readConfig(h), defaults)
+  h.setSnapshot({ status: 'ready', value: { rightGesture: false, autoFocusOnSwitch: true } })
+  assert.deepEqual(readConfig(h), { ...defaults, rightGesture: false, autoFocusOnSwitch: true })
+})
+
+test('settings slot exposes three switches, reads snapshots and reports rejected saves', async t => {
+  const hookState = []
+  let hookIndex = 0
+  let SettingsPage
+  reactStub = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useCallback: callback => callback,
+    useSyncExternalStore: (subscribe, getSnapshot) => getSnapshot(),
+    useState(initial) {
+      const index = hookIndex++
+      if (index >= hookState.length) hookState.push(initial)
+      return [hookState[index], value => { hookState[index] = value }]
+    },
+  }
+  t.after(() => { reactStub = undefined })
+  const options = {
+    slots: {
+      inject(name, register) {
+        assert.equal(name, 'settings.section')
+        register()
+      },
+      register(metadata, component) {
+        assert.deepEqual(metadata, {
+          name: 'settings.section', id: 'dsh-edge-gestures', label: '手势与输入法', order: 81,
+        })
+        SettingsPage = component
+      },
+    },
+  }
+  const h = setup(t, options)
+  function render() {
+    hookIndex = 0
+    return SettingsPage()
+  }
+  function switches(tree) {
+    return tree.children.filter(child => child?.type === 'div')
+      .flatMap(child => child.children ?? [])
+      .filter(child => child?.props?.role === 'switch')
+  }
+  let controls = switches(render())
+  assert.equal(controls.length, 3)
+  assert.deepEqual(controls.map(control => control.props['aria-checked']), [true, true, false])
+  assert.ok(controls.every(control => !control.props.disabled))
+  await controls[0].props.onClick()
+  assert.equal(readConfig(h).leftGesture, false)
+  controls = switches(render())
+  assert.equal(controls[0].props['aria-checked'], false)
+
+  options.rejectSave = true
+  await controls[1].props.onClick()
+  const failed = render()
+  assert.ok(failed.children.some(child => child?.props?.role === 'alert'))
+  assert.equal(readConfig(h).rightGesture, true)
+  h.setSnapshot({ status: 'loading' })
+  assert.ok(switches(render()).every(control => control.props.disabled))
+  h.setSnapshot({ status: 'ready', value: {}, writable: false })
+  assert.ok(switches(render()).every(control => control.props.disabled))
+})
+
+test('left and right gesture settings independently disable both actions immediately', t => {
+  const h = setup(t)
+  const configure = (leftGesture, rightGesture) => h.setSnapshot({
+    status: 'ready', value: { leftGesture, rightGesture },
+  })
+
+  configure(false, true)
+  assert.equal(h.swipe(15, 80), false)
+  h.state.leftOpen = true
+  assert.equal(h.swipe(180, -80), false)
+  assert.equal(h.swipe(375, -80), false)
+  h.state.leftOpen = false
+  assert.equal(h.swipe(375, -80), true)
+  assert.equal(h.swipe(180, 80, 0, h.rightPanel), true)
+
+  configure(true, false)
+  assert.equal(h.swipe(375, -80), false)
+  h.state.rightOpen = true
+  assert.equal(h.swipe(180, 80, 0, h.rightPanel), false)
+  assert.equal(h.swipe(15, 80), false)
+  h.state.rightOpen = false
+  assert.equal(h.swipe(15, 80), true)
+  assert.equal(h.swipe(180, -80), true)
+
+  configure(false, false)
+  assert.equal(h.swipe(15, 80), false)
+  assert.equal(h.swipe(375, -80), false)
+  h.state.leftOpen = true
+  assert.equal(h.swipe(180, -80), false)
+  h.state.leftOpen = false
+  h.state.rightOpen = true
+  assert.equal(h.swipe(180, 80, 0, h.rightPanel), false)
+  h.state.rightOpen = false
+
+  configure(true, true)
+  h.start(15)
+  assert.equal(h.move(45).defaultPrevented, true)
+  configure(false, true)
+  h.end(100)
+  assert.deepEqual(h.calls, ['right', 'right', 'left', 'left'])
+})
+
+test('session touch blurs main composer, blocks new focus and restores only its own inert', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = setup(t)
+  const row = new ElementStub(['[data-row-key^="session:"]'], h.leftDrawer)
+  const input = h.makeInput()
+  const preInert = h.makeInput()
+  preInert.setAttribute('inert', '')
+  const legacy = h.makeInput(h.body, ['[data-composer-card] textarea'])
+  const sideChat = new ElementStub(['[data-sidenote-chat-session]'], h.body)
+  const sideInput = h.makeInput(sideChat)
+  h.document.activeElement = input
+  const event = h.document.emit('pointerdown', { pointerType: 'touch', target: new ElementStub([], row) })
+  assert.equal(event.defaultPrevented, false)
+  assert.equal(input.blurCount, 1)
+  assert.equal(input.hasAttribute('inert'), true)
+  assert.equal(legacy.hasAttribute('inert'), true)
+  assert.equal(sideInput.hasAttribute('inert'), false)
+  assert.equal(h.document.listeners.get('focusin').length, 1)
+
+  const replacement = h.makeInput()
+  h.document.activeElement = replacement
+  h.document.emit('focusin', { target: replacement })
+  assert.equal(replacement.blurCount, 1)
+  h.document.activeElement = sideInput
+  h.document.emit('focusin', { target: sideInput })
+  assert.equal(sideInput.blurCount, 0)
+  t.mock.timers.tick(499)
+  assert.equal(input.hasAttribute('inert'), true)
+  t.mock.timers.tick(1)
+  assert.equal(input.hasAttribute('inert'), false)
+  assert.equal(legacy.hasAttribute('inert'), false)
+  assert.equal(preInert.hasAttribute('inert'), true)
+  assert.equal(h.document.listeners.has('focusin'), false)
+  h.document.emit('focusin', { target: replacement })
+  assert.equal(replacement.blurCount, 1)
+})
+
+test('guard ignores unrelated pointer targets and respects live autofocus setting', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = setup(t)
+  const row = new ElementStub(['[data-row-key^="session:"]'], h.leftDrawer)
+  const input = h.makeInput()
+  h.document.activeElement = input
+  const pointer = (target, pointerType = 'touch') => h.document.emit('pointerdown', { target, pointerType })
+  pointer(row, 'mouse')
+  pointer(h.leftDrawer)
+  pointer(new ElementStub(['button'], row))
+  pointer(new ElementStub(['[role="menuitem"]'], row))
+  pointer(new ElementStub(['[data-row-key^="session:"]']))
+  h.state.drawer = false
+  pointer(row)
+  h.state.drawer = true
+  h.setSnapshot({ status: 'ready', value: { autoFocusOnSwitch: true } })
+  pointer(row)
+  assert.equal(input.blurCount, 0)
+  assert.equal(input.hasAttribute('inert'), false)
+  assert.equal(h.document.listeners.has('focusin'), false)
+
+  h.setSnapshot({ status: 'ready', value: { autoFocusOnSwitch: false } })
+  pointer(row, 'pen')
+  assert.equal(input.hasAttribute('inert'), true)
+  h.setSnapshot({ status: 'ready', value: { autoFocusOnSwitch: true } })
+  assert.equal(input.hasAttribute('inert'), false)
+  assert.equal(h.document.listeners.has('focusin'), false)
+  assert.equal(input.blurCount, 1)
+})
+
+test('repeated session taps extend one guard and disposal restores inert and subscriptions', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = setup(t)
+  const row = new ElementStub(['[data-row-key^="session:"]'], h.leftDrawer)
+  const input = h.makeInput()
+  const pointer = () => h.document.emit('pointerdown', { pointerType: 'touch', target: row })
+  pointer()
+  t.mock.timers.tick(400)
+  const replacement = h.makeInput()
+  pointer()
+  assert.equal(h.document.listeners.get('focusin').length, 1)
+  t.mock.timers.tick(100)
+  assert.equal(input.hasAttribute('inert'), true)
+  assert.equal(replacement.hasAttribute('inert'), true)
+  t.mock.timers.tick(400)
+  assert.equal(input.hasAttribute('inert'), false)
+  assert.equal(replacement.hasAttribute('inert'), false)
+  pointer()
+  h.dispose()
+  assert.equal(input.hasAttribute('inert'), false)
+  assert.equal(replacement.hasAttribute('inert'), false)
+  assert.equal(h.document.listeners.size, 0)
+  assert.equal(h.configListeners.size, 0)
+  t.mock.timers.tick(500)
+})
+
+test('session input guard defaults on without config forms', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = setup(t, { noConfig: true })
+  const row = new ElementStub(['[data-row-key^="session:"]'], h.leftDrawer)
+  const input = h.makeInput()
+  h.document.emit('pointerdown', { pointerType: 'touch', target: row })
+  assert.equal(input.hasAttribute('inert'), true)
+  t.mock.timers.tick(500)
+  assert.equal(input.hasAttribute('inert'), false)
 })

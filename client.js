@@ -5,6 +5,15 @@ window.__ModuleLoader__.load({
     const DEAD_ZONE = 12
     const TRIGGER_DISTANCE = 56
     const HORIZONTAL_RATIO = 1.5
+    const SWITCH_GUARD_MS = 500
+    const ENTRY_ID = 'dsh-edge-gestures'
+    const DEFAULT_CONFIG = {
+      leftGesture: true,
+      rightGesture: true,
+      autoFocusOnSwitch: false,
+    }
+    const COMPOSER_SELECTOR = '[data-composer-input], [data-composer-card] textarea'
+    const UNAVAILABLE_SNAPSHOT = { status: 'unavailable', writable: false }
 
     const OPEN_BLOCKERS = [
       'input', 'textarea', 'select', 'button', 'a',
@@ -31,15 +40,30 @@ window.__ModuleLoader__.load({
       closeRight: 1,
     }
 
-    function allowedActions({ x, left, right, leftOpen, rightOpen, inRightPanel, mounted }) {
+    function getForm(ctx) {
+      return ctx.configForms?.get(ENTRY_ID)
+    }
+
+    function readConfig(ctx) {
+      const snapshot = getForm(ctx)?.getSnapshot()
+      const value = snapshot?.status === 'ready' ? snapshot.value : undefined
+      return {
+        leftGesture: value?.leftGesture ?? DEFAULT_CONFIG.leftGesture,
+        rightGesture: value?.rightGesture ?? DEFAULT_CONFIG.rightGesture,
+        autoFocusOnSwitch: value?.autoFocusOnSwitch ?? DEFAULT_CONFIG.autoFocusOnSwitch,
+      }
+    }
+
+    function allowedActions({ x, left, right, leftOpen, rightOpen, inRightPanel, mounted,
+      leftGesture = true, rightGesture = true }) {
       const actions = []
       if (leftOpen || rightOpen) {
-        if (leftOpen) actions.push('closeLeft')
-        if (rightOpen && inRightPanel) actions.push('closeRight')
+        if (leftOpen && leftGesture) actions.push('closeLeft')
+        if (rightOpen && inRightPanel && rightGesture) actions.push('closeRight')
         return actions
       }
-      if (x >= left && x - left < EDGE_BAND) actions.push('openLeft')
-      if (mounted && x <= right && right - x < EDGE_BAND) actions.push('openRight')
+      if (leftGesture && x >= left && x - left < EDGE_BAND) actions.push('openLeft')
+      if (rightGesture && mounted && x <= right && right - x < EDGE_BAND) actions.push('openRight')
       return actions
     }
 
@@ -66,11 +90,140 @@ window.__ModuleLoader__.load({
       return false
     }
 
+    function isMainComposer(target) {
+      return Boolean(target?.closest?.(COMPOSER_SELECTOR) &&
+        !target.closest('[data-sidenote-chat-session]'))
+    }
+
+    function createSwitchGuard(ctx) {
+      const changedInputs = new Set()
+      let timer = null
+
+      function onFocusIn(event) {
+        if (readConfig(ctx).autoFocusOnSwitch) {
+          release()
+          return
+        }
+        if (isMainComposer(event.target)) event.target.blur?.()
+      }
+
+      function release() {
+        if (timer !== null) {
+          clearTimeout(timer)
+          timer = null
+          document.removeEventListener('focusin', onFocusIn, true)
+        }
+        for (const input of changedInputs) input.removeAttribute('inert')
+        changedInputs.clear()
+      }
+
+      function onPointerDown(event) {
+        if (readConfig(ctx).autoFocusOnSwitch) {
+          release()
+          return
+        }
+        if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return
+        const target = event.target?.closest ? event.target : event.target?.parentElement
+        const row = target?.closest('[data-row-key^="session:"]')
+        if (!row?.closest('[data-sidebar-drawer]')) return
+        const control = target.closest('button, a, input, [role="button"], [role="menu"], [role="menuitem"]')
+        if (control && control !== row && row.contains(control)) return
+
+        if (timer === null) document.addEventListener('focusin', onFocusIn, true)
+        else clearTimeout(timer)
+        timer = setTimeout(release, SWITCH_GUARD_MS)
+
+        if (isMainComposer(document.activeElement)) document.activeElement.blur?.()
+        for (const input of document.querySelectorAll(COMPOSER_SELECTOR)) {
+          if (isMainComposer(input) && !input.hasAttribute('inert')) {
+            input.setAttribute('inert', '')
+            changedInputs.add(input)
+          }
+        }
+      }
+
+      const unsubscribe = getForm(ctx)?.subscribe(() => {
+        if (readConfig(ctx).autoFocusOnSwitch) release()
+      })
+      return {
+        onPointerDown,
+        dispose() {
+          release()
+          unsubscribe?.()
+        },
+      }
+    }
+
+    function registerSettings(ctx) {
+      if (!ctx.slots || !ctx.configForms) return
+      const React = require('react')
+      const fields = [
+        ['leftGesture', '左侧栏手势', '从左边缘 32px 内向右滑打开；左栏展开后向左滑关闭'],
+        ['rightGesture', '右侧栏手势', '从右边缘 32px 内向左滑打开；右栏展开后向右滑关闭'],
+        ['autoFocusOnSwitch', '切换会话自动弹出输入法', '默认关闭：切换会话后不自动聚焦主输入框。打开则恢复 DSH 默认的焦点行为'],
+      ]
+      const h = React.createElement
+
+      function SettingsPage() {
+        const form = getForm(ctx)
+        const subscribe = React.useCallback(listener => form?.subscribe(listener) ?? (() => {}), [form])
+        const getSnapshot = React.useCallback(() => form?.getSnapshot() ?? UNAVAILABLE_SNAPSHOT, [form])
+        const snapshot = React.useSyncExternalStore(subscribe, getSnapshot)
+        const [saving, setSaving] = React.useState(false)
+        const [error, setError] = React.useState('')
+        const config = readConfig(ctx)
+        const disabled = saving || snapshot.status !== 'ready' || !snapshot.writable
+
+        async function save(field, value) {
+          setSaving(true)
+          setError('')
+          try {
+            if (!(await form.set(field, value))) setError('保存失败，请重试。')
+          } catch {
+            setError('保存失败，请重试。')
+          } finally {
+            setSaving(false)
+          }
+        }
+
+        return h('div', { style: { display: 'grid', gap: 16 } },
+          ...fields.map(([field, title, description]) => h('div', {
+            key: field,
+            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
+          },
+          h('div', { style: { minWidth: 0 } },
+            h('div', { style: { fontWeight: 500 } }, title),
+            h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-text-secondary, inherit)', opacity: 0.75, marginTop: 4 } }, description)),
+          h('button', {
+            type: 'button', role: 'switch', 'aria-label': title, 'aria-checked': config[field],
+            disabled,
+            onClick: () => save(field, !config[field]),
+            style: {
+              width: 40, height: 24, flexShrink: 0, border: 0, borderRadius: 12, padding: 3,
+              background: config[field] ? 'var(--dsw-alias-brand-primary, #4d6bfe)' : 'var(--dsw-alias-border-default, #888)',
+              cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1,
+              display: 'flex', justifyContent: config[field] ? 'flex-end' : 'flex-start',
+            },
+          }, h('span', { style: { width: 18, height: 18, borderRadius: '50%', background: '#fff' } })))),
+          snapshot.status === 'loading' && h('div', { role: 'status' }, '正在加载设置…'),
+          snapshot.status === 'unavailable' && h('div', { role: 'status' }, '设置暂不可用。'),
+          snapshot.status === 'ready' && !snapshot.writable && h('div', { role: 'status' }, '当前设置为只读。'),
+          saving && h('div', { role: 'status' }, '正在保存…'),
+          error && h('div', { role: 'alert' }, error))
+      }
+
+      ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section', id: ENTRY_ID, label: '手势与输入法', order: 81,
+      }, SettingsPage))
+    }
+
     function apply(ctx) {
       const sidebarRight = ctx.get('sidebarRight')
+      registerSettings(ctx)
 
       ctx.effect(() => {
         let gesture = null
+        const switchGuard = createSwitchGuard(ctx)
 
         function cancel() {
           gesture = null
@@ -85,6 +238,7 @@ window.__ModuleLoader__.load({
           const { left, right } = frame.getBoundingClientRect()
           const leftOpen = !frame.hasAttribute('data-sidebar-collapsed')
           const actions = allowedActions({
+            ...readConfig(ctx),
             x, left, right, leftOpen,
             rightOpen: sidebarRight.isExpanded(),
             inRightPanel: Boolean(target?.closest('[data-sidebar-right-panel]')),
@@ -188,6 +342,7 @@ window.__ModuleLoader__.load({
         }
 
         const listeners = [
+          [document, 'pointerdown', switchGuard.onPointerDown, true],
           [document, 'touchstart', onStart, { capture: true, passive: true }],
           [document, 'touchmove', onMove, { capture: true, passive: false }],
           [document, 'touchend', onEnd, { capture: true, passive: true }],
@@ -204,6 +359,7 @@ window.__ModuleLoader__.load({
 
         return () => {
           cancel()
+          switchGuard.dispose()
           for (const [target, type, handler, options] of listeners) {
             target.removeEventListener(type, handler, options)
           }
@@ -212,9 +368,9 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['layout', 'sidebarRight'],
+      inject: ['layout', 'sidebarRight', 'slots', 'configForms'],
       apply,
-      __test: { allowedActions, meetsThreshold },
+      __test: { allowedActions, meetsThreshold, readConfig },
     }
   },
 })

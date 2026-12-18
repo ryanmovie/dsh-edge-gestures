@@ -1,6 +1,6 @@
 {
   "name": "dsh-edge-gestures",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Edge-triggered sidebar touch gestures for DSH mobile drawer layouts",
   "type": "module",
   "license": "MIT",
@@ -10,6 +10,9 @@
   },
   "scripts": {
     "test": "node --test"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1"
   },
   "dsh": {
     "bundle": {

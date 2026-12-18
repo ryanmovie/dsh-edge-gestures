@@ -13,6 +13,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
       const RESULT_HOLD_MS = 1500
       const NARROW_WIDTH = 520
       const NARROW_HEIGHT = 800
+      const DEFAULT_CONFIG = { leftGesture: true, rightGesture: true, autoFocusOnSwitch: false }
 
       function wait(delayMs) {
         return new Promise(resolve => setTimeout(resolve, delayMs))
@@ -143,6 +144,77 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         return closePanels(layout, sidebarRight, PANEL_SETTLE_MS)
       }
 
+      async function setConfig(form, field, value) {
+        if (!form) return false
+        const snapshot = form.getSnapshot()
+        if (snapshot.status !== 'ready') return false
+        if (snapshot.value?.[field] === value) return true
+        if (!snapshot.writable || !(await form.set(field, value))) return false
+        await wait(SELECTION_SETTLE_MS)
+        const updated = form.getSnapshot()
+        return updated.status === 'ready' && updated.value?.[field] === value
+      }
+
+      async function restoreDefaults(form) {
+        let restored = true
+        for (const [field, value] of Object.entries(DEFAULT_CONFIG)) {
+          try {
+            if (!(await setConfig(form, field, value))) restored = false
+          } catch {
+            restored = false
+          }
+        }
+        return restored
+      }
+
+      function mainComposer() {
+        return Array.from(document.querySelectorAll('[data-composer-input], [data-composer-card] textarea'))
+          .find(input => !input.closest('[data-sidenote-chat-session]'))
+      }
+
+      async function sessionPointerDown(layout, sidebarRight) {
+        const state = readState(sidebarRight)
+        if (!state.frame || !state.drawer) return false
+        if (!state.leftOpen) {
+          layout.toggleSidebar()
+          await wait(PANEL_SETTLE_MS)
+        }
+        const row = document.querySelector('[data-sidebar-drawer] [data-row-key^="session:"]')
+        if (!row || !mainComposer()) return false
+        row.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, cancelable: true, pointerType: 'touch',
+        }))
+        // Close the drawer without switching sessions so the composer can be tested directly.
+        await closePanels(layout, sidebarRight, PANEL_SETTLE_MS)
+        return true
+      }
+
+      async function testSwitchGuard(form, layout, sidebarRight, results) {
+        if (!(await setConfig(form, 'autoFocusOnSwitch', false))) return
+        if (!(await sessionPointerDown(layout, sidebarRight))) return
+        const input = mainComposer()
+        if (!input) return
+        input.focus()
+        results.switchGuard = document.activeElement !== input || input.hasAttribute('inert')
+        await wait(600)
+        const restored = mainComposer()
+        if (restored) {
+          restored.focus()
+          results.switchGuardReleased = !restored.hasAttribute('inert') && document.activeElement === restored
+          restored.blur()
+        }
+
+        if (!(await setConfig(form, 'autoFocusOnSwitch', true))) return
+        if (await sessionPointerDown(layout, sidebarRight)) {
+          const unguarded = mainComposer()
+          if (unguarded) {
+            unguarded.focus()
+            results.autoFocusEnabled = !unguarded.hasAttribute('inert') && document.activeElement === unguarded
+            unguarded.blur()
+          }
+        }
+      }
+
       async function runProbe(ctx) {
         const results = {
           narrow: false,
@@ -156,6 +228,13 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           edgeCloseRight: false,
           selectionGuard: false,
           shortAndVertical: false,
+          configDefaults: false,
+          leftGestureDisabled: false,
+          leftGestureRestored: false,
+          switchGuard: false,
+          switchGuardReleased: false,
+          autoFocusEnabled: false,
+          configRestored: false,
           restoredClosed: false,
         }
 
@@ -167,11 +246,17 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         const windowsTitlebarValue = root.getAttribute('data-windows-titlebar')
         const layout = ctx.get('layout')
         const sidebarRight = ctx.get('sidebarRight')
+        const form = ctx.configForms?.get('dsh-edge-gestures')
 
         try {
           root.removeAttribute('data-windows-titlebar')
           window.resizeTo(NARROW_WIDTH, NARROW_HEIGHT)
           await wait(RESIZE_SETTLE_MS)
+
+          const snapshot = form?.getSnapshot()
+          results.configDefaults = snapshot?.status === 'ready' &&
+            Object.entries(DEFAULT_CONFIG).every(([field, value]) => snapshot.value?.[field] === value)
+          await restoreDefaults(form)
 
           let state = await closePanels(layout, sidebarRight, PANEL_SETTLE_MS)
           results.narrow = Boolean(
@@ -307,9 +392,23 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
               results.shortAndVertical = shortOk && verticalOk
             }
+
+            state = await prepareClosed(layout, sidebarRight)
+            if (state.frame && state.drawer && !state.leftOpen && !state.rightOpen &&
+                await setConfig(form, 'leftGesture', false)) {
+              if (swipe(getChatTarget(), 16, 200, 96, 200)) {
+                await wait(GESTURE_SETTLE_MS)
+                results.leftGestureDisabled = !readState(sidebarRight).leftOpen
+              }
+              results.leftGestureRestored = await setConfig(form, 'leftGesture', true)
+            }
+
+            await prepareClosed(layout, sidebarRight)
+            await testSwitchGuard(form, layout, sidebarRight, results)
           }
         } catch {
         } finally {
+          results.configRestored = await restoreDefaults(form)
           try {
             getSelection()?.removeAllRanges()
             const finalState = await closePanels(layout, sidebarRight, PANEL_SETTLE_MS)
@@ -341,7 +440,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         }, START_DELAY_MS)
       }
 
-      module.exports = { apply }
+      module.exports = { inject: ['layout', 'sidebarRight', 'configForms'], apply }
       return module.exports
     },
   })
