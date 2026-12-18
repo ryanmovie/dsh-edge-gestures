@@ -297,6 +297,127 @@ test('all listed interactive elements guard descendants', t => {
   assert.deepEqual(h.calls, [])
 })
 
+test('opening from button, link or canvas at either edge is still blocked', t => {
+  const h = setup(t)
+  for (const selector of ['button', 'a', 'canvas']) {
+    const parent = new ElementStub([selector], h.body)
+    const target = new ElementStub([], parent)
+    assert.equal(h.swipe(15, 80, 0, target), false, `left ${selector}`)
+    assert.equal(h.swipe(375, -80, 0, target), false, `right ${selector}`)
+  }
+  assert.deepEqual(h.calls, [])
+})
+
+test('closing left and right works from button, link and canvas', t => {
+  const h = setup(t, { leftOpen: true })
+  for (const selector of ['button', 'a', 'canvas']) {
+    h.state.leftOpen = true
+    const parent = new ElementStub([selector], h.body)
+    const target = new ElementStub([], parent)
+    assert.equal(h.swipe(180, -80, 0, target), true, `left ${selector}`)
+    assert.equal(h.state.leftOpen, false)
+  }
+
+  h.state.leftOpen = false
+  h.state.rightOpen = true
+  const outsideButton = new ElementStub(['button'], h.body)
+  assert.equal(h.swipe(180, 80, 0, outsideButton), false)
+  assert.equal(h.state.rightOpen, true)
+
+  for (const selector of ['button', 'a', 'canvas']) {
+    h.state.rightOpen = true
+    const parent = new ElementStub([selector], h.rightPanel)
+    const target = new ElementStub([], parent)
+    assert.equal(h.swipe(180, 80, 0, target), true, `right ${selector}`)
+    assert.equal(h.state.rightOpen, false)
+  }
+  assert.deepEqual(h.calls, ['left', 'left', 'left', 'right', 'right', 'right'])
+})
+
+test('closing gestures still reject reduced close blockers', t => {
+  const h = setup(t, { leftOpen: true })
+  const blockers = [
+    'input', 'textarea', 'select',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[role="textbox"]', '[role="slider"]',
+    '[data-dockkit-float]', '[data-dockkit-divider]', 'iframe',
+    '[data-width-handle]', '[draggable="true"]', '[data-dockkit-tab]',
+    '[data-side="sidebar"]', '[data-side="rightbar"]',
+  ]
+
+  for (const selector of blockers) {
+    const parent = new ElementStub([selector], h.body)
+    const target = new ElementStub([], parent)
+    assert.equal(h.start(180, target).defaultPrevented, false, selector)
+    assert.equal(h.move(100).defaultPrevented, false, `move ${selector}`)
+    h.end(100)
+    assert.equal(h.state.leftOpen, true, `left ${selector}`)
+  }
+
+  h.state.leftOpen = false
+  h.state.rightOpen = true
+  for (const selector of blockers) {
+    const parent = new ElementStub([selector], h.rightPanel)
+    const target = new ElementStub([], parent)
+    assert.equal(h.swipe(180, 80, 0, target), false, `right ${selector}`)
+    assert.equal(h.state.rightOpen, true, `right ${selector}`)
+  }
+  assert.deepEqual(h.calls, [])
+})
+
+test('horizontal scrollers and selections still block closing gestures', t => {
+  const h = setup(t, { leftOpen: true })
+
+  const scroller = new ElementStub([], h.body)
+  scroller.scrollWidth = 200
+  scroller.clientWidth = 100
+  scroller.overflowX = 'auto'
+  const scrollerChild = new ElementStub([], scroller)
+  assert.equal(h.swipe(180, -80, 0, scrollerChild), false)
+  assert.equal(h.state.leftOpen, true)
+
+  h.state.leftOpen = false
+  h.state.rightOpen = true
+  const panelScroller = new ElementStub([], h.rightPanel)
+  panelScroller.scrollWidth = 200
+  panelScroller.clientWidth = 100
+  panelScroller.overflowX = 'scroll'
+  const panelScrollerChild = new ElementStub([], panelScroller)
+  assert.equal(h.swipe(180, 80, 0, panelScrollerChild), false)
+  assert.equal(h.state.rightOpen, true)
+
+  h.state.rightOpen = false
+  h.state.leftOpen = true
+  h.state.selection = true
+  assert.equal(h.swipe(180, -80), false)
+  assert.equal(h.state.leftOpen, true)
+
+  h.state.selection = false
+  h.start(180, h.body)
+  assert.equal(h.move(150).defaultPrevented, true)
+  h.state.selection = true
+  h.document.emit('selectionchange')
+  h.state.selection = false
+  assert.equal(h.move(100).defaultPrevented, false)
+  h.end(100)
+  assert.equal(h.state.leftOpen, true)
+
+  h.start(180, h.body)
+  assert.equal(h.move(150).defaultPrevented, true)
+  h.document.emit('selectstart')
+  assert.equal(h.move(100).defaultPrevented, false)
+  h.end(100)
+  assert.equal(h.state.leftOpen, true)
+
+  h.state.leftOpen = false
+  h.state.rightOpen = true
+  h.state.selection = true
+  assert.equal(h.swipe(180, 80, 0, h.rightPanel), false)
+  assert.equal(h.state.rightOpen, true)
+
+  assert.deepEqual(h.calls, [])
+})
+
 test('horizontal overflow ancestors guard scrolling; frame itself is excluded', t => {
   const h = setup(t)
   const parent = new ElementStub([], h.body)

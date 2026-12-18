@@ -6,13 +6,22 @@ window.__ModuleLoader__.load({
     const TRIGGER_DISTANCE = 56
     const HORIZONTAL_RATIO = 1.5
 
-    const INTERACTIVE = [
+    const OPEN_BLOCKERS = [
       'input', 'textarea', 'select', 'button', 'a',
       '[contenteditable]:not([contenteditable="false"])',
       '[role="textbox"]', '[role="slider"]',
       '[data-dockkit-float]', '[data-dockkit-divider]', 'iframe', 'canvas',
       '[draggable="true"]', '[data-dockkit-tab]',
       '[data-side="sidebar"]', '[data-side="rightbar"]', '[data-width-handle]',
+    ].join(', ')
+
+    const CLOSE_BLOCKERS = [
+      'input', 'textarea', 'select',
+      '[contenteditable]:not([contenteditable="false"])',
+      '[role="textbox"]', '[role="slider"]',
+      '[data-dockkit-float]', '[data-dockkit-divider]', 'iframe',
+      '[data-width-handle]', '[draggable="true"]', '[data-dockkit-tab]',
+      '[data-side="sidebar"]', '[data-side="rightbar"]',
     ].join(', ')
 
     const DIRECTIONS = {
@@ -99,11 +108,16 @@ window.__ModuleLoader__.load({
           if (!frame) return
 
           const target = event.target?.closest ? event.target : event.target?.parentElement
-          if (!target || target.closest(INTERACTIVE) || isHorizontalScroller(target, frame)) return
+          if (!target) return
 
           const touch = event.touches[0]
           const actions = currentActions(frame, touch.clientX, target)
           if (actions.length === 0) return
+
+          const blockers = actions.some(action => action === 'openLeft' || action === 'openRight')
+            ? OPEN_BLOCKERS
+            : CLOSE_BLOCKERS
+          if (target.closest(blockers) || isHorizontalScroller(target, frame)) return
 
           gesture = {
             frame, target, actions,
