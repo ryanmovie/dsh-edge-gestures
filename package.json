@@ -1,12 +1,47 @@
 {
   "name": "dsh-edge-gestures",
   "version": "0.2.0",
-  "description": "Edge-triggered sidebar touch gestures for DSH mobile drawer layouts",
+  "description": "Configurable left and right sidebar edge gestures and a session-switch keyboard guard for DSH mobile.",
   "type": "module",
   "license": "MIT",
+  "author": "ryanmovie",
+  "homepage": "https://github.com/ryanmovie/dsh-edge-gestures#readme",
+  "bugs": {
+    "url": "https://github.com/ryanmovie/dsh-edge-gestures/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ryanmovie/dsh-edge-gestures.git"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "mobile",
+    "pwa",
+    "gesture",
+    "sidebar",
+    "keyboard"
+  ],
+  "main": "./index.js",
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js"
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
   },
   "scripts": {
     "test": "node --test"

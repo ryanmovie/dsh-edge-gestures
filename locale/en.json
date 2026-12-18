@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Edge gestures",
+    "description": "In narrow-screen drawer mode, swipe inward from less than 32 CSS pixels from the left or right edge to open the corresponding sidebar, and swipe in the reverse direction within the open sidebar to close it. Three independent switches control left and right sidebar gestures and automatic keyboard activation on session switches, with automatic focus of the main composer disabled by default."
+  }
+}

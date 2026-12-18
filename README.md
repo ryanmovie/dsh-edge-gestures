@@ -1,6 +1,20 @@
 # dsh-edge-gestures
 
-DeepSeek Harness Desktop（DSH）手机 PWA 的边界触发侧栏手势与切换会话输入法守卫插件，面向 DSH 0.3.0-rc.3。Host 配置使用 DSH 的 Schemastery，客户端使用 DSH 自带的 React 和侧栏开合过渡。
+DeepSeek Harness Desktop（DSH）手机 PWA 的边界触发侧栏手势与切换会话输入法守卫插件，面向 DSH 0.3.0-rc.3。v0.2.0 提供三个独立开关，分别控制左右侧栏手势及切换会话时自动弹出输入法，默认切换会话时不自动聚焦主输入框。
+
+English summary: Configurable left and right sidebar edge gestures for DSH mobile, with a session-switch keyboard guard enabled by default.
+
+## 安装
+
+**DSH Desktop**：在「插件 → 添加插件」中填入 `github:ryanmovie/dsh-edge-gestures`。
+
+**dsh web**：
+
+```sh
+dsh plugin --profile web add github:ryanmovie/dsh-edge-gestures
+```
+
+安装后刷新页面。Host 端依赖 `@deepseek-ai/schemastery`，通过 GitHub 或 npm 安装时由包管理器自动解析依赖。
 
 ## 设置
 
@@ -47,14 +61,15 @@ DeepSeek Harness Desktop（DSH）手机 PWA 的边界触发侧栏手势与切换
 - 关闭右栏仍要求起手位于 `[data-sidebar-right-panel]` 内。
 - 多指触摸、touchcancel、窗口失焦和页面隐藏都会取消手势。插件释放时移除全部监听器。
 
-## 本地安装
+## 本地开发安装
 
 1. 将本仓库完整复制或克隆到 **运行 DSH Desktop 的 Windows 主机**上可访问的固定目录，例如 `C:/plugins/dsh-edge-gestures`。手机通过 PWA 访问同一个 desktop profile 即可。
-2. 在 DSH 的插件管理或 profile 插件配置中，将 `dsh-edge-gestures` 的本地包来源指定为 `link:C:/plugins/dsh-edge-gestures`（按实际目录调整）。
-3. 停用同一 profile 中原有的 `dsh-gestures`，避免两套触摸监听器同时处理手势。
-4. 启用新插件，按 DSH 的加载流程重新加载 profile 或重启 Desktop，再刷新手机 PWA。
+2. 在插件目录运行 `pnpm install`，安装 Host 端依赖 `@deepseek-ai/schemastery`。本地 link 安装需要从插件目录解析该依赖。
+3. 在 DSH 的插件管理或 profile 插件配置中，将 `dsh-edge-gestures` 的本地包来源指定为 `link:C:/plugins/dsh-edge-gestures`（按实际目录调整）。
+4. 停用同一 profile 中原有的 `dsh-gestures`，避免两套触摸监听器同时处理手势。
+5. 启用新插件，按 DSH 的加载流程重新加载 profile 或重启 Desktop，再刷新手机 PWA。
 
-包已提供 host 入口 `index.js`、客户端入口 `client.js` 及 `cordis.patch.yml` bundle 补丁，直接使用源码文件即可，无需构建。Host 使用 `@deepseek-ai/schemastery`（兼容 3.20.1），本地 link 安装时需要能从插件包解析该依赖。上述 link 地址是本地路径示例，应以实际 DSH 插件管理方式录入。
+包已提供 host 入口 `index.js`、客户端入口 `client.js` 及 `cordis.patch.yml` bundle 补丁。Host 使用 DSH 的 Schemastery（兼容 3.20.1），客户端使用 DSH 自带的 React 和侧栏开合过渡。源码可直接加载，无需构建。上述 link 地址是本地路径示例，应以实际 DSH 插件管理方式录入。
 
 ## 自动化测试
 
