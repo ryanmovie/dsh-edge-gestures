@@ -235,6 +235,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           switchGuardReleased: false,
           autoFocusEnabled: false,
           configRestored: false,
+          pageScrollerCloseRight: false,
           restoredClosed: false,
         }
 
@@ -405,6 +406,39 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
 
             await prepareClosed(layout, sidebarRight)
             await testSwitchGuard(form, layout, sidebarRight, results)
+
+            state = await prepareClosed(layout, sidebarRight)
+            if (state.frame && state.drawer && !state.leftOpen && !state.rightOpen &&
+                typeof sidebarRight.toggleExpanded === 'function' &&
+                sidebarRight.mounted?.getSnapshot?.() !== undefined) {
+              sidebarRight.toggleExpanded()
+              await wait(GESTURE_SETTLE_MS)
+              state = readState(sidebarRight)
+              const rightPanelTarget = state.rightOpen ? getRightPanelTarget() : null
+              const panelHost = rightPanelTarget?.closest('[data-sidebar-right-panel]')
+              if (panelHost) {
+                const rect = panelHost.getBoundingClientRect()
+                const width = Math.max(Math.round(panelHost.clientWidth || rect.width), NARROW_WIDTH)
+                const height = Math.max(Math.round(panelHost.clientHeight || rect.height), NARROW_HEIGHT)
+                const scroller = document.createElement('div')
+                const content = document.createElement('div')
+                scroller.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${height}px;overflow:auto;box-sizing:border-box;opacity:0;pointer-events:none;z-index:2147483647;`
+                content.style.cssText = `width:${width + 120}px;height:${height + 100}px;`
+                scroller.appendChild(content)
+                rightPanelTarget.appendChild(scroller)
+                try {
+                  const ready = scroller.clientWidth > 0 &&
+                    scroller.scrollWidth > scroller.clientWidth + 1 &&
+                    scroller.scrollHeight > scroller.clientHeight + 1 &&
+                    Boolean(scroller.closest('[data-sidebar-right-panel]'))
+                  if (ready && swipe(scroller, 180, 200, 260, 200)) {
+                    results.pageScrollerCloseRight = !readState(sidebarRight).rightOpen
+                  }
+                } finally {
+                  scroller.remove()
+                }
+              }
+            }
           }
         } catch {
         } finally {

@@ -17,7 +17,7 @@ globalThis.window = {
 }
 await import('../client.js')
 
-const { allowedActions, meetsThreshold, readConfig } = plugin.__test
+const { allowedActions, meetsThreshold, readConfig, isPageContainer, canScrollToward } = plugin.__test
 
 class EventTargetStub {
   listeners = new Map()
@@ -59,6 +59,9 @@ class ElementStub {
     this.parentElement = parentElement
     this.scrollWidth = 100
     this.clientWidth = 100
+    this.scrollHeight = 100
+    this.clientHeight = 100
+    this.scrollLeft = 0
     this.overflowX = 'visible'
     this.visible = true
   }
@@ -229,6 +232,91 @@ test('pure boundary and threshold calculations', () => {
   assert.equal(meetsThreshold(55.99, 0), false)
   assert.equal(meetsThreshold(60, 40), true)
   assert.equal(meetsThreshold(60, 41), false)
+})
+
+test('page container and directional scroll predicates honor exact boundaries', () => {
+  const panel = new ElementStub(['[data-sidebar-right-panel]'])
+  panel.clientWidth = 500
+  const page = new ElementStub([], panel)
+  page.clientWidth = 450
+  assert.equal(isPageContainer(page), true)
+  page.clientWidth = 449.99
+  assert.equal(isPageContainer(page), false)
+
+  page.clientWidth = 400
+  page.scrollHeight = 102
+  page.clientHeight = 100
+  assert.equal(isPageContainer(page), true)
+  page.scrollHeight = 101
+  assert.equal(isPageContainer(page), false)
+
+  const pane = new ElementStub(['[data-dockkit-pane]'])
+  pane.clientWidth = 320
+  const paneBody = new ElementStub([], pane)
+  paneBody.clientWidth = 288
+  assert.equal(isPageContainer(paneBody), true)
+
+  const float = new ElementStub(['[data-dockkit-float]'])
+  float.clientWidth = 260
+  const floatBody = new ElementStub([], float)
+  floatBody.clientWidth = 260
+  assert.equal(isPageContainer(floatBody), true)
+
+  const tab = new ElementStub(['[data-dockkit-tab]'], panel)
+  const tabScroller = new ElementStub([], tab)
+  tabScroller.clientWidth = 500
+  tabScroller.scrollHeight = 200
+  tabScroller.clientHeight = 100
+  assert.equal(isPageContainer(tabScroller), false)
+  tabScroller.scrollWidth = 600
+  tabScroller.scrollLeft = 0
+  assert.equal(canScrollToward(tabScroller, 1, 'auto'), true)
+
+  const composerCard = new ElementStub(['[data-composer-card]'], panel)
+  const composerScroller = new ElementStub([], composerCard)
+  composerScroller.clientWidth = 500
+  composerScroller.scrollHeight = 200
+  composerScroller.clientHeight = 100
+  assert.equal(isPageContainer(composerScroller), false)
+  composerScroller.scrollWidth = 600
+  composerScroller.scrollLeft = 0
+  assert.equal(canScrollToward(composerScroller, 1, 'auto'), true)
+
+  const standalone = new ElementStub()
+  standalone.clientWidth = 500
+  standalone.scrollHeight = 200
+  standalone.clientHeight = 100
+  assert.equal(isPageContainer(standalone), false)
+
+  const scroller = new ElementStub()
+  scroller.clientWidth = 100
+  scroller.scrollWidth = 200
+  scroller.scrollLeft = 0
+  assert.equal(canScrollToward(scroller, 1, 'auto'), true)
+  assert.equal(canScrollToward(scroller, -1, 'auto'), false)
+  assert.equal(canScrollToward(scroller, 1, 'hidden'), false)
+  assert.equal(canScrollToward(scroller, 0, 'auto'), false)
+
+  scroller.scrollLeft = 98.99
+  assert.equal(canScrollToward(scroller, 1, 'scroll'), true)
+  scroller.scrollLeft = 99
+  assert.equal(canScrollToward(scroller, 1, 'scroll'), false)
+  assert.equal(canScrollToward(scroller, -1, 'overlay'), true)
+  scroller.scrollLeft = 0.01
+  assert.equal(canScrollToward(scroller, -1, 'overlay'), true)
+  scroller.scrollLeft = 0
+  assert.equal(canScrollToward(scroller, -1, 'overlay'), false)
+
+  scroller.scrollWidth = 101
+  scroller.clientWidth = 100
+  assert.equal(canScrollToward(scroller, 1, 'auto'), false)
+
+  const pageScroller = new ElementStub([], panel)
+  pageScroller.clientWidth = 500
+  pageScroller.scrollWidth = 700
+  pageScroller.scrollLeft = 0
+  assert.equal(canScrollToward(pageScroller, 1, 'auto'), false)
+  assert.equal(canScrollToward(pageScroller, -1, 'auto'), false)
 })
 
 test('edge opens left and right, with exactly 56 px accepted', t => {
@@ -426,12 +514,13 @@ test('closing gestures still reject reduced close blockers', t => {
   assert.deepEqual(h.calls, [])
 })
 
-test('horizontal scrollers and selections still block closing gestures', t => {
+test('horizontal scrollers with scroll room and selections still block closing gestures', t => {
   const h = setup(t, { leftOpen: true })
 
   const scroller = new ElementStub([], h.body)
   scroller.scrollWidth = 200
   scroller.clientWidth = 100
+  scroller.scrollLeft = 50
   scroller.overflowX = 'auto'
   const scrollerChild = new ElementStub([], scroller)
   assert.equal(h.swipe(180, -80, 0, scrollerChild), false)
@@ -439,9 +528,11 @@ test('horizontal scrollers and selections still block closing gestures', t => {
 
   h.state.leftOpen = false
   h.state.rightOpen = true
+  h.rightPanel.clientWidth = 500
   const panelScroller = new ElementStub([], h.rightPanel)
   panelScroller.scrollWidth = 200
   panelScroller.clientWidth = 100
+  panelScroller.scrollLeft = 50
   panelScroller.overflowX = 'scroll'
   const panelScrollerChild = new ElementStub([], panelScroller)
   assert.equal(h.swipe(180, 80, 0, panelScrollerChild), false)
@@ -497,6 +588,141 @@ test('horizontal overflow ancestors guard scrolling; frame itself is excluded', 
   h.frame.overflowX = 'auto'
   assert.equal(h.swipe(15, 80, 0, child), true)
   assert.deepEqual(h.calls, ['left', 'left'])
+})
+
+test('right panel page containers do not veto rightward close', t => {
+  const h = setup(t, { rightOpen: true })
+  h.rightPanel.clientWidth = 500
+
+  const pageScroller = new ElementStub([], h.rightPanel)
+  pageScroller.clientWidth = 500
+  pageScroller.scrollWidth = 620
+  pageScroller.scrollLeft = 0
+  pageScroller.overflowX = 'auto'
+  assert.equal(h.swipe(180, 80, 0, pageScroller), true)
+  assert.equal(h.state.rightOpen, false)
+
+  h.state.rightOpen = true
+  const timelinePage = new ElementStub([], h.rightPanel)
+  timelinePage.clientWidth = 420
+  timelinePage.scrollWidth = 500
+  timelinePage.scrollLeft = 0
+  timelinePage.scrollHeight = 900
+  timelinePage.clientHeight = 600
+  timelinePage.overflowX = 'auto'
+  assert.equal(h.swipe(180, 80, 0, timelinePage), true)
+  assert.equal(h.state.rightOpen, false)
+  assert.deepEqual(h.calls, ['right', 'right'])
+})
+
+test('rightward close yields to an inner scroller until its right boundary', t => {
+  const h = setup(t, { rightOpen: true })
+  h.rightPanel.clientWidth = 500
+  const scroller = new ElementStub([], h.rightPanel)
+  scroller.clientWidth = 150
+  scroller.scrollWidth = 350
+  scroller.overflowX = 'auto'
+  const target = new ElementStub([], scroller)
+
+  scroller.scrollLeft = 0
+  assert.equal(h.swipe(180, 80, 0, target), false)
+  assert.equal(h.state.rightOpen, true)
+
+  scroller.scrollLeft = 200
+  assert.equal(h.swipe(180, 80, 0, target), true)
+  assert.equal(h.state.rightOpen, false)
+
+  h.state.rightOpen = true
+  scroller.scrollLeft = 199
+  assert.equal(h.swipe(180, 80, 0, target), true)
+  assert.equal(h.state.rightOpen, false)
+  assert.deepEqual(h.calls, ['right', 'right'])
+})
+
+test('leftward close yields to an inner scroller until its left boundary', t => {
+  const h = setup(t, { leftOpen: true })
+  h.leftDrawer.clientWidth = 500
+  const scroller = new ElementStub([], h.leftDrawer)
+  scroller.clientWidth = 150
+  scroller.scrollWidth = 350
+  scroller.overflowX = 'auto'
+  const target = new ElementStub([], scroller)
+
+  scroller.scrollLeft = 100
+  assert.equal(h.swipe(180, -80, 0, target), false)
+  assert.equal(h.state.leftOpen, true)
+
+  scroller.scrollLeft = 0.5
+  assert.equal(h.swipe(180, -80, 0, target), false)
+  assert.equal(h.state.leftOpen, true)
+
+  scroller.scrollLeft = 0
+  assert.equal(h.swipe(180, -80, 0, target), true)
+  assert.equal(h.state.leftOpen, false)
+  assert.deepEqual(h.calls, ['left'])
+})
+
+test('opening gestures keep the unconditional horizontal scroller veto', t => {
+  const h = setup(t)
+  const leftScroller = new ElementStub([], h.body)
+  leftScroller.clientWidth = 100
+  leftScroller.scrollWidth = 200
+  leftScroller.scrollLeft = 100
+  leftScroller.overflowX = 'auto'
+  const leftTarget = new ElementStub([], leftScroller)
+  assert.equal(h.swipe(15, 80, 0, leftTarget), false)
+
+  const rightScroller = new ElementStub([], h.body)
+  rightScroller.clientWidth = 100
+  rightScroller.scrollWidth = 200
+  rightScroller.scrollLeft = 0
+  rightScroller.overflowX = 'scroll'
+  const rightTarget = new ElementStub([], rightScroller)
+  assert.equal(h.swipe(375, -80, 0, rightTarget), false)
+  assert.deepEqual(h.calls, [])
+})
+
+test('vertical dominant movement in a horizontal scroller cancels without preventDefault', t => {
+  const h = setup(t, { rightOpen: true })
+  h.rightPanel.clientWidth = 500
+  const scroller = new ElementStub([], h.rightPanel)
+  scroller.clientWidth = 150
+  scroller.scrollWidth = 350
+  scroller.overflowX = 'auto'
+  const target = new ElementStub([], scroller)
+
+  h.start(180, target)
+  assert.equal(h.move(220, 240).defaultPrevented, false)
+  assert.equal(h.move(300, 180).defaultPrevented, false)
+  h.end(300, 180)
+  assert.equal(h.state.rightOpen, true)
+  assert.deepEqual(h.calls, [])
+})
+
+test('page container exemption still honors inner horizontal scrollers', t => {
+  const h = setup(t, { rightOpen: true })
+  h.rightPanel.clientWidth = 500
+  const page = new ElementStub([], h.rightPanel)
+  page.clientWidth = 500
+  page.scrollWidth = 620
+  page.scrollHeight = 900
+  page.clientHeight = 600
+  page.overflowX = 'auto'
+  const inner = new ElementStub([], page)
+  inner.clientWidth = 150
+  inner.scrollWidth = 350
+  inner.overflowX = 'auto'
+  const target = new ElementStub([], inner)
+
+  assert.equal(isPageContainer(page), true)
+  inner.scrollLeft = 0
+  assert.equal(h.swipe(180, 80, 0, target), false)
+  assert.equal(h.state.rightOpen, true)
+
+  inner.scrollLeft = 200
+  assert.equal(h.swipe(180, 80, 0, target), true)
+  assert.equal(h.state.rightOpen, false)
+  assert.deepEqual(h.calls, ['right'])
 })
 
 test('visible overlays guard opening and closing, including nested menus in left drawer', t => {

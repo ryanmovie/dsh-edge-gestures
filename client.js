@@ -14,6 +14,10 @@ window.__ModuleLoader__.load({
     }
     const COMPOSER_SELECTOR = '[data-composer-input], [data-composer-card] textarea'
     const UNAVAILABLE_SNAPSHOT = { status: 'unavailable', writable: false }
+    const HORIZONTAL_OVERFLOW = ['auto', 'scroll', 'overlay']
+    const PAGE_CONTAINER_SELECTOR = '[data-sidebar-right-panel], [data-dockkit-pane], [data-dockkit-float]'
+    const PAGE_CONTAINER_EXCLUSIONS = '[data-composer-card], [data-dockkit-tab]'
+    const PAGE_CONTAINER_WIDTH_RATIO = 0.9
 
     const OPEN_BLOCKERS = [
       'input', 'textarea', 'select', 'button', 'a',
@@ -83,9 +87,37 @@ window.__ModuleLoader__.load({
     function isHorizontalScroller(target, frame) {
       for (let element = target; element && element !== frame; element = element.parentElement) {
         if (element.scrollWidth > element.clientWidth + 1 &&
-            ['auto', 'scroll', 'overlay'].includes(window.getComputedStyle(element).overflowX)) {
+            HORIZONTAL_OVERFLOW.includes(window.getComputedStyle(element).overflowX)) {
           return true
         }
+      }
+      return false
+    }
+
+    function isPageContainer(element) {
+      if (!element?.closest?.(PAGE_CONTAINER_SELECTOR)) return false
+      if (element.closest(PAGE_CONTAINER_EXCLUSIONS)) return false
+      const parentWidth = element.parentElement?.clientWidth ?? 0
+      const fillsParent = parentWidth > 0 &&
+        element.clientWidth >= parentWidth * PAGE_CONTAINER_WIDTH_RATIO
+      return fillsParent || element.scrollHeight > element.clientHeight + 1
+    }
+
+    function canScrollToward(element, direction, overflowX) {
+      if (!HORIZONTAL_OVERFLOW.includes(overflowX)) return false
+      if (element.scrollWidth <= element.clientWidth + 1) return false
+      if (isPageContainer(element)) return false
+      if (direction > 0) {
+        return element.scrollLeft + element.clientWidth < element.scrollWidth - 1
+      }
+      if (direction < 0) return element.scrollLeft > 0
+      return false
+    }
+
+    function hasScrollableAncestorInDirection(target, frame, direction) {
+      for (let element = target; element && element !== frame; element = element.parentElement) {
+        const overflowX = window.getComputedStyle(element).overflowX
+        if (canScrollToward(element, direction, overflowX)) return true
       }
       return false
     }
@@ -268,10 +300,9 @@ window.__ModuleLoader__.load({
           const actions = currentActions(frame, touch.clientX, target)
           if (actions.length === 0) return
 
-          const blockers = actions.some(action => action === 'openLeft' || action === 'openRight')
-            ? OPEN_BLOCKERS
-            : CLOSE_BLOCKERS
-          if (target.closest(blockers) || isHorizontalScroller(target, frame)) return
+          const isOpening = actions.some(action => action === 'openLeft' || action === 'openRight')
+          if (target.closest(isOpening ? OPEN_BLOCKERS : CLOSE_BLOCKERS)) return
+          if (isOpening && isHorizontalScroller(target, frame)) return
 
           gesture = {
             frame, target, actions,
@@ -301,10 +332,16 @@ window.__ModuleLoader__.load({
             const dy = touch.clientY - gesture.y
             if (Math.max(Math.abs(dx), Math.abs(dy)) <= DEAD_ZONE) return
 
+            const direction = Math.sign(dx)
             const action = Math.abs(dy) <= Math.abs(dx)
-              ? actions.find(candidate => DIRECTIONS[candidate] === Math.sign(dx))
+              ? actions.find(candidate => DIRECTIONS[candidate] === direction)
               : undefined
             if (!action) {
+              cancel()
+              return
+            }
+            if ((action === 'closeLeft' || action === 'closeRight') &&
+                hasScrollableAncestorInDirection(gesture.target, gesture.frame, direction)) {
               cancel()
               return
             }
@@ -370,7 +407,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['layout', 'sidebarRight', 'slots', 'configForms'],
       apply,
-      __test: { allowedActions, meetsThreshold, readConfig },
+      __test: { allowedActions, meetsThreshold, readConfig, isPageContainer, canScrollToward },
     }
   },
 })
