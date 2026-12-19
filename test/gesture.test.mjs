@@ -85,11 +85,15 @@ class ElementStub {
     return false
   }
 
-  closest(selector) {
+  matches(selector) {
     const selectors = selector.split(',').map(part => part.trim())
+    return selectors.some(part => this.selectors.has(part) ||
+      (part === '[data-sidebar-drawer]' && this.hasAttribute('data-sidebar-drawer')))
+  }
+
+  closest(selector) {
     for (let element = this; element; element = element.parentElement) {
-      if (selectors.some(part => element.selectors.has(part) ||
-        (part === '[data-sidebar-drawer]' && element.hasAttribute('data-sidebar-drawer')))) return element
+      if (element.matches(selector)) return element
     }
     return null
   }
@@ -236,57 +240,68 @@ test('pure boundary and threshold calculations', () => {
 
 test('page container and directional scroll predicates honor exact boundaries', () => {
   const panel = new ElementStub(['[data-sidebar-right-panel]'])
-  panel.clientWidth = 500
-  const page = new ElementStub([], panel)
-  page.clientWidth = 450
+  panel.clientHeight = 800
+  const content = new ElementStub([], panel)
+  content.clientHeight = 800
+
+  const page = new ElementStub([], content)
+  page.clientHeight = 720
   assert.equal(isPageContainer(page), true)
-  page.clientWidth = 449.99
+  page.clientHeight = 719.99
   assert.equal(isPageContainer(page), false)
 
-  page.clientWidth = 400
-  page.scrollHeight = 102
-  page.clientHeight = 100
-  assert.equal(isPageContainer(page), true)
-  page.scrollHeight = 101
+  page.clientWidth = 800
+  page.scrollHeight = 2000
+  page.clientHeight = 160
   assert.equal(isPageContainer(page), false)
+
+  const directBody = new ElementStub([], panel)
+  directBody.clientHeight = 1
+  assert.equal(isPageContainer(directBody), true)
+  assert.equal(isPageContainer(panel), true)
 
   const pane = new ElementStub(['[data-dockkit-pane]'])
-  pane.clientWidth = 320
-  const paneBody = new ElementStub([], pane)
-  paneBody.clientWidth = 288
+  pane.clientHeight = 800
+  const paneBody = new ElementStub(['[data-dockkit-pane-body]'], pane)
+  paneBody.clientHeight = 300
   assert.equal(isPageContainer(paneBody), true)
+  const paneChild = new ElementStub([], paneBody)
+  paneChild.clientHeight = 270
+  assert.equal(isPageContainer(paneChild), true)
+  paneChild.clientHeight = 269.99
+  assert.equal(isPageContainer(paneChild), false)
 
   const float = new ElementStub(['[data-dockkit-float]'])
-  float.clientWidth = 260
+  float.clientHeight = 500
   const floatBody = new ElementStub([], float)
-  floatBody.clientWidth = 260
+  floatBody.clientHeight = 450
   assert.equal(isPageContainer(floatBody), true)
+  floatBody.clientHeight = 449.99
+  assert.equal(isPageContainer(floatBody), false)
 
-  const tab = new ElementStub(['[data-dockkit-tab]'], panel)
+  const tab = new ElementStub(['[data-dockkit-tab]'], content)
   const tabScroller = new ElementStub([], tab)
-  tabScroller.clientWidth = 500
-  tabScroller.scrollHeight = 200
-  tabScroller.clientHeight = 100
+  tabScroller.clientHeight = 800
   assert.equal(isPageContainer(tabScroller), false)
   tabScroller.scrollWidth = 600
   tabScroller.scrollLeft = 0
   assert.equal(canScrollToward(tabScroller, 1, 'auto'), true)
 
-  const composerCard = new ElementStub(['[data-composer-card]'], panel)
+  const composerCard = new ElementStub(['[data-composer-card]'], content)
   const composerScroller = new ElementStub([], composerCard)
-  composerScroller.clientWidth = 500
-  composerScroller.scrollHeight = 200
-  composerScroller.clientHeight = 100
+  composerScroller.clientHeight = 800
   assert.equal(isPageContainer(composerScroller), false)
   composerScroller.scrollWidth = 600
   composerScroller.scrollLeft = 0
   assert.equal(canScrollToward(composerScroller, 1, 'auto'), true)
 
   const standalone = new ElementStub()
-  standalone.clientWidth = 500
-  standalone.scrollHeight = 200
-  standalone.clientHeight = 100
+  standalone.clientHeight = 800
   assert.equal(isPageContainer(standalone), false)
+
+  const strayPaneBody = new ElementStub(['[data-dockkit-pane-body]'])
+  strayPaneBody.clientHeight = 800
+  assert.equal(isPageContainer(strayPaneBody), false)
 
   const scroller = new ElementStub()
   scroller.clientWidth = 100
@@ -311,8 +326,8 @@ test('page container and directional scroll predicates honor exact boundaries', 
   scroller.clientWidth = 100
   assert.equal(canScrollToward(scroller, 1, 'auto'), false)
 
-  const pageScroller = new ElementStub([], panel)
-  pageScroller.clientWidth = 500
+  const pageScroller = new ElementStub([], content)
+  pageScroller.clientHeight = 720
   pageScroller.scrollWidth = 700
   pageScroller.scrollLeft = 0
   assert.equal(canScrollToward(pageScroller, 1, 'auto'), false)
@@ -528,8 +543,10 @@ test('horizontal scrollers with scroll room and selections still block closing g
 
   h.state.leftOpen = false
   h.state.rightOpen = true
-  h.rightPanel.clientWidth = 500
-  const panelScroller = new ElementStub([], h.rightPanel)
+  h.rightPanel.clientHeight = 800
+  const panelContent = new ElementStub([], h.rightPanel)
+  const panelScroller = new ElementStub([], panelContent)
+  panelScroller.clientHeight = 160
   panelScroller.scrollWidth = 200
   panelScroller.clientWidth = 100
   panelScroller.scrollLeft = 50
@@ -592,38 +609,58 @@ test('horizontal overflow ancestors guard scrolling; frame itself is excluded', 
 
 test('right panel page containers do not veto rightward close', t => {
   const h = setup(t, { rightOpen: true })
-  h.rightPanel.clientWidth = 500
+  h.rightPanel.clientHeight = 800
+  const content = new ElementStub([], h.rightPanel)
+  content.clientHeight = 800
 
-  const pageScroller = new ElementStub([], h.rightPanel)
+  const pageScroller = new ElementStub([], content)
   pageScroller.clientWidth = 500
   pageScroller.scrollWidth = 620
   pageScroller.scrollLeft = 0
+  pageScroller.clientHeight = 800
   pageScroller.overflowX = 'auto'
+  assert.equal(isPageContainer(pageScroller), true)
   assert.equal(h.swipe(180, 80, 0, pageScroller), true)
   assert.equal(h.state.rightOpen, false)
 
   h.state.rightOpen = true
-  const timelinePage = new ElementStub([], h.rightPanel)
+  const timelinePage = new ElementStub([], content)
   timelinePage.clientWidth = 420
   timelinePage.scrollWidth = 500
   timelinePage.scrollLeft = 0
-  timelinePage.scrollHeight = 900
-  timelinePage.clientHeight = 600
+  timelinePage.clientHeight = 720
   timelinePage.overflowX = 'auto'
+  assert.equal(isPageContainer(timelinePage), true)
   assert.equal(h.swipe(180, 80, 0, timelinePage), true)
   assert.equal(h.state.rightOpen, false)
-  assert.deepEqual(h.calls, ['right', 'right'])
+
+  h.state.rightOpen = true
+  const paneBody = new ElementStub(['[data-dockkit-pane-body]'], content)
+  paneBody.clientHeight = 200
+  paneBody.clientWidth = 500
+  paneBody.scrollWidth = 620
+  paneBody.scrollLeft = 0
+  paneBody.overflowX = 'auto'
+  assert.equal(isPageContainer(paneBody), true)
+  assert.equal(h.swipe(180, 80, 0, paneBody), true)
+  assert.equal(h.state.rightOpen, false)
+  assert.deepEqual(h.calls, ['right', 'right', 'right'])
 })
 
-test('rightward close yields to an inner scroller until its right boundary', t => {
+test('rightward close yields to an inner pre scroller until its right boundary', t => {
   const h = setup(t, { rightOpen: true })
-  h.rightPanel.clientWidth = 500
-  const scroller = new ElementStub([], h.rightPanel)
+  h.rightPanel.clientHeight = 800
+  const content = new ElementStub([], h.rightPanel)
+  content.clientHeight = 800
+  const scroller = new ElementStub(['pre'], content)
+  scroller.clientHeight = 160
+  scroller.scrollHeight = 1000
   scroller.clientWidth = 150
   scroller.scrollWidth = 350
   scroller.overflowX = 'auto'
   const target = new ElementStub([], scroller)
 
+  assert.equal(isPageContainer(scroller), false)
   scroller.scrollLeft = 0
   assert.equal(h.swipe(180, 80, 0, target), false)
   assert.equal(h.state.rightOpen, true)
@@ -684,8 +721,10 @@ test('opening gestures keep the unconditional horizontal scroller veto', t => {
 
 test('vertical dominant movement in a horizontal scroller cancels without preventDefault', t => {
   const h = setup(t, { rightOpen: true })
-  h.rightPanel.clientWidth = 500
-  const scroller = new ElementStub([], h.rightPanel)
+  h.rightPanel.clientHeight = 800
+  const content = new ElementStub([], h.rightPanel)
+  const scroller = new ElementStub([], content)
+  scroller.clientHeight = 160
   scroller.clientWidth = 150
   scroller.scrollWidth = 350
   scroller.overflowX = 'auto'
@@ -701,14 +740,15 @@ test('vertical dominant movement in a horizontal scroller cancels without preven
 
 test('page container exemption still honors inner horizontal scrollers', t => {
   const h = setup(t, { rightOpen: true })
-  h.rightPanel.clientWidth = 500
-  const page = new ElementStub([], h.rightPanel)
-  page.clientWidth = 500
+  h.rightPanel.clientHeight = 800
+  const content = new ElementStub([], h.rightPanel)
+  content.clientHeight = 800
+  const page = new ElementStub([], content)
+  page.clientHeight = 800
   page.scrollWidth = 620
-  page.scrollHeight = 900
-  page.clientHeight = 600
   page.overflowX = 'auto'
   const inner = new ElementStub([], page)
+  inner.clientHeight = 160
   inner.clientWidth = 150
   inner.scrollWidth = 350
   inner.overflowX = 'auto'

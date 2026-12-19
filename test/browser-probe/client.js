@@ -416,10 +416,16 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
               state = readState(sidebarRight)
               const rightPanelTarget = state.rightOpen ? getRightPanelTarget() : null
               const panelHost = rightPanelTarget?.closest('[data-sidebar-right-panel]')
-              if (panelHost) {
-                const rect = panelHost.getBoundingClientRect()
-                const width = Math.max(Math.round(panelHost.clientWidth || rect.width), NARROW_WIDTH)
-                const height = Math.max(Math.round(panelHost.clientHeight || rect.height), NARROW_HEIGHT)
+              const heightReference = rightPanelTarget?.closest('[data-dockkit-pane-body]')
+                || rightPanelTarget?.closest('[data-sidebar-right-panel], [data-dockkit-pane], [data-dockkit-float]')
+              if (panelHost && heightReference) {
+                const panelRect = panelHost.getBoundingClientRect()
+                const referenceRect = heightReference.getBoundingClientRect()
+                const width = Math.max(Math.round(panelHost.clientWidth || panelRect.width), NARROW_WIDTH)
+                const height = Math.max(
+                  Math.round(heightReference.clientHeight || referenceRect.height),
+                  NARROW_HEIGHT
+                )
                 const scroller = document.createElement('div')
                 const content = document.createElement('div')
                 scroller.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${height}px;overflow:auto;box-sizing:border-box;opacity:0;pointer-events:none;z-index:2147483647;`
@@ -427,10 +433,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
                 scroller.appendChild(content)
                 rightPanelTarget.appendChild(scroller)
                 try {
-                  const ready = scroller.clientWidth > 0 &&
+                  const ready = heightReference.clientHeight > 0 &&
+                    scroller.clientHeight >= heightReference.clientHeight * 0.9 &&
+                    scroller.clientWidth > 0 &&
                     scroller.scrollWidth > scroller.clientWidth + 1 &&
-                    scroller.scrollHeight > scroller.clientHeight + 1 &&
-                    Boolean(scroller.closest('[data-sidebar-right-panel]'))
+                    Boolean(scroller.closest('[data-sidebar-right-panel]')) &&
+                    !scroller.closest('[data-dockkit-tab], [data-composer-card]')
                   if (ready && swipe(scroller, 180, 200, 260, 200)) {
                     results.pageScrollerCloseRight = !readState(sidebarRight).rightOpen
                   }

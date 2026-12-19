@@ -16,8 +16,9 @@ window.__ModuleLoader__.load({
     const UNAVAILABLE_SNAPSHOT = { status: 'unavailable', writable: false }
     const HORIZONTAL_OVERFLOW = ['auto', 'scroll', 'overlay']
     const PAGE_CONTAINER_SELECTOR = '[data-sidebar-right-panel], [data-dockkit-pane], [data-dockkit-float]'
+    const PAGE_BODY_SELECTOR = '[data-dockkit-pane-body]'
     const PAGE_CONTAINER_EXCLUSIONS = '[data-composer-card], [data-dockkit-tab]'
-    const PAGE_CONTAINER_WIDTH_RATIO = 0.9
+    const PAGE_CONTAINER_HEIGHT_RATIO = 0.9
 
     const OPEN_BLOCKERS = [
       'input', 'textarea', 'select', 'button', 'a',
@@ -95,12 +96,14 @@ window.__ModuleLoader__.load({
     }
 
     function isPageContainer(element) {
-      if (!element?.closest?.(PAGE_CONTAINER_SELECTOR)) return false
+      const host = element?.closest?.(PAGE_CONTAINER_SELECTOR)
+      if (!host) return false
       if (element.closest(PAGE_CONTAINER_EXCLUSIONS)) return false
-      const parentWidth = element.parentElement?.clientWidth ?? 0
-      const fillsParent = parentWidth > 0 &&
-        element.clientWidth >= parentWidth * PAGE_CONTAINER_WIDTH_RATIO
-      return fillsParent || element.scrollHeight > element.clientHeight + 1
+      if (element.matches?.(PAGE_BODY_SELECTOR)) return true
+      if (element.parentElement?.matches?.('[data-sidebar-right-panel]')) return true
+      const reference = element.closest(PAGE_BODY_SELECTOR) || host
+      if (reference.clientHeight <= 0) return false
+      return element.clientHeight >= reference.clientHeight * PAGE_CONTAINER_HEIGHT_RATIO
     }
 
     function canScrollToward(element, direction, overflowX) {
