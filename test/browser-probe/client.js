@@ -13,6 +13,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
       const RESULT_HOLD_MS = 1500
       const NARROW_WIDTH = 520
       const NARROW_HEIGHT = 800
+      const CONFIG_POLL_MS = 50
+      const CONFIG_TIMEOUT_MS = 2000
       const DEFAULT_CONFIG = { leftGesture: true, rightGesture: true, autoFocusOnSwitch: false }
 
       function wait(delayMs) {
@@ -144,15 +146,28 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
         return closePanels(layout, sidebarRight, PANEL_SETTLE_MS)
       }
 
+      async function waitForSnapshot(form, predicate) {
+        if (!form) return null
+        const attempts = Math.floor(CONFIG_TIMEOUT_MS / CONFIG_POLL_MS) + 1
+        for (let attempt = 0; attempt < attempts; attempt++) {
+          const snapshot = form.getSnapshot()
+          if (predicate(snapshot)) return snapshot
+          if (attempt + 1 < attempts) await wait(CONFIG_POLL_MS)
+        }
+        return null
+      }
+
       async function setConfig(form, field, value) {
         if (!form) return false
         const snapshot = form.getSnapshot()
-        if (snapshot.status !== 'ready') return false
-        if (snapshot.value?.[field] === value) return true
-        if (!snapshot.writable || !(await form.set(field, value))) return false
-        await wait(SELECTION_SETTLE_MS)
-        const updated = form.getSnapshot()
-        return updated.status === 'ready' && updated.value?.[field] === value
+        if (snapshot?.status === 'ready') {
+          if (snapshot.value?.[field] === value) return true
+          if (!snapshot.writable) return false
+        }
+        if (!(await form.set(field, value))) return false
+        const updated = await waitForSnapshot(form, item =>
+          item?.status === 'ready' && item.value?.[field] === value)
+        return Boolean(updated)
       }
 
       async function restoreDefaults(form) {
@@ -254,8 +269,8 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__) {
           window.resizeTo(NARROW_WIDTH, NARROW_HEIGHT)
           await wait(RESIZE_SETTLE_MS)
 
-          const snapshot = form?.getSnapshot()
-          results.configDefaults = snapshot?.status === 'ready' &&
+          const snapshot = await waitForSnapshot(form, item => item?.status === 'ready')
+          results.configDefaults = Boolean(snapshot) &&
             Object.entries(DEFAULT_CONFIG).every(([field, value]) => snapshot.value?.[field] === value)
           await restoreDefaults(form)
 
